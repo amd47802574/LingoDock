@@ -12,7 +12,7 @@
         AllowsTransparency="True"
         Background="Transparent"
         ResizeMode="NoResize"
-        ShowInTaskbar="True"
+        ShowInTaskbar="False"
         Topmost="True"
         WindowStartupLocation="Manual"
         FontFamily="Microsoft YaHei UI"
@@ -678,13 +678,6 @@
                                     Click="PinButton_Click"
                                     ToolTip="保持展开（不自动隐藏）">
                                 <TextBlock x:Name="PinGlyph" Text="&#xE840;" />
-                            </Button>
-                            <Button Style="{StaticResource ChromeButtonStyle}"
-                                    Click="DockButton_Click"
-                                    ToolTip="贴边 / 展开">
-                                <TextBlock Text="⇥"
-                                           FontFamily="Segoe UI Symbol"
-                                           FontSize="13" />
                             </Button>
                             <Button Style="{StaticResource ChromeButtonStyle}"
                                     Click="MinimizeButton_Click"

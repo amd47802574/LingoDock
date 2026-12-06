@@ -11,7 +11,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>LingoDock</AssemblyName>
     <RootNamespace>LingoDock</RootNamespace>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Authors>Chen Xing</Authors>
     <Description>LingoDock - Windows 悬浮贴边中英双向搜索翻译工具</Description>
     <Copyright>Copyright © 2026</Copyright>

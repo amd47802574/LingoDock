@@ -36,16 +36,11 @@ public partial class MainWindow : Window
     private readonly StateService _stateService;
     private readonly MainViewModel _viewModel;
     private readonly DispatcherTimer _autoHideTimer;
+    private readonly DispatcherTimer _edgeHoverTimer;
     private readonly DispatcherTimer _memoryTrimTimer;
 
     private HwndSource? _windowSource;
     private Forms.NotifyIcon? _trayIcon;
-    private Forms.ToolStripMenuItem? _toggleMenuItem;
-    private Forms.ToolStripMenuItem? _pinMenuItem;
-    private Forms.ToolStripMenuItem? _autoHideMenuItem;
-    private Forms.ToolStripMenuItem? _lowMemoryMenuItem;
-    private Forms.ToolStripMenuItem? _leftDockMenuItem;
-    private Forms.ToolStripMenuItem? _rightDockMenuItem;
     private Forms.ToolStripMenuItem? _startupMenuItem;
 
     private DockSide _dockSide = DockSide.None;
@@ -70,12 +65,24 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
 
         _isPinnedOpen = _stateService.State.Settings.PinnedOpen;
+        if (!_stateService.State.Settings.AutoHide || !_stateService.State.Settings.LowMemoryMode)
+        {
+            _stateService.State.Settings.AutoHide = true;
+            _stateService.State.Settings.LowMemoryMode = true;
+            _stateService.SaveSettings();
+        }
 
         _autoHideTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(900)
         };
         _autoHideTimer.Tick += AutoHideTimer_Tick;
+
+        _edgeHoverTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(35)
+        };
+        _edgeHoverTimer.Tick += EdgeHoverTimer_Tick;
 
         _memoryTrimTimer = new DispatcherTimer
         {
@@ -118,6 +125,7 @@ public partial class MainWindow : Window
         CreateTrayIcon();
         if (_isHidden)
         {
+            _edgeHoverTimer.Start();
             ScheduleMemoryTrim();
         }
 
@@ -164,6 +172,7 @@ public partial class MainWindow : Window
         }
 
         _autoHideTimer.Stop();
+        _edgeHoverTimer.Stop();
         _memoryTrimTimer.Stop();
         _viewModel.Dispose();
         _trayIcon?.Dispose();
@@ -177,7 +186,7 @@ public partial class MainWindow : Window
         if (_isHidden)
         {
             _startHiddenAtLaunch = false;
-            ShowFromEdge(activate: false);
+            ShowFromEdge(activate: false, instant: true);
         }
         else
         {
@@ -189,8 +198,24 @@ public partial class MainWindow : Window
     {
         if (ShouldAutoHide && !_isHidden)
         {
-            ScheduleAutoHide(1000);
+            ScheduleAutoHide(80);
         }
+    }
+
+    private void EdgeHoverTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!_hasLoaded || !_isHidden || _dockSide == DockSide.None || _isTrayMenuOpen)
+        {
+            return;
+        }
+
+        if (!IsCursorInEdgeHotZone())
+        {
+            return;
+        }
+
+        _startHiddenAtLaunch = false;
+        ShowFromEdge(activate: false, instant: true);
     }
 
     private void Window_Activated(object? sender, EventArgs e)
@@ -282,23 +307,6 @@ public partial class MainWindow : Window
     private void PinButton_Click(object sender, RoutedEventArgs e)
     {
         TogglePin();
-    }
-
-    private void DockButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_isHidden)
-        {
-            ShowFromEdge(activate: true);
-            return;
-        }
-
-        if (_dockSide != DockSide.None)
-        {
-            HideToEdge();
-            return;
-        }
-
-        DockTo(DockSide.Right, animate: true);
     }
 
     private void MinimizeButton_Click(object sender, RoutedEventArgs e)
@@ -427,11 +435,12 @@ public partial class MainWindow : Window
         _autoHideTimer.Stop();
         _isHidden = true;
         UpdateEdgeGrips();
-        AnimateLeft(HiddenLeft(GetWorkArea(), _dockSide), 190);
+        _edgeHoverTimer.Start();
+        AnimateLeft(HiddenLeft(GetWorkArea(), _dockSide), 80);
         ScheduleMemoryTrim();
     }
 
-    private void ShowFromEdge(bool activate)
+    private void ShowFromEdge(bool activate, bool instant = false)
     {
         CancelMemoryTrim();
         _startHiddenAtLaunch = false;
@@ -448,8 +457,16 @@ public partial class MainWindow : Window
         if (_dockSide != DockSide.None && _isHidden)
         {
             _isHidden = false;
+            _edgeHoverTimer.Stop();
             UpdateEdgeGrips();
-            AnimateLeft(DockedLeft(GetWorkArea(), _dockSide), 180);
+            if (instant)
+            {
+                SetLeftImmediately(DockedLeft(GetWorkArea(), _dockSide));
+            }
+            else
+            {
+                AnimateLeft(DockedLeft(GetWorkArea(), _dockSide), 180);
+            }
         }
 
         if (activate)
@@ -474,6 +491,27 @@ public partial class MainWindow : Window
         }
 
         ScheduleAutoHide(1800);
+    }
+
+    private bool IsCursorInEdgeHotZone()
+    {
+        try
+        {
+            var cursor = Forms.Cursor.Position;
+            var source = PresentationSource.FromVisual(this);
+            var transform = source?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+            var point = transform.Transform(new Point(cursor.X, cursor.Y));
+            var workArea = GetWorkArea();
+            var edgeX = _dockSide == DockSide.Left ? workArea.Left : workArea.Right;
+
+            return Math.Abs(point.X - edgeX) <= PeekWidth + 5
+                   && point.Y >= Top - 6
+                   && point.Y <= Top + Height + 6;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void ScheduleMemoryTrim()
@@ -789,6 +827,7 @@ public partial class MainWindow : Window
             var contextMenu = new Forms.ContextMenuStrip
             {
                 ShowImageMargin = false,
+                ShowCheckMargin = true,
                 Font = new Drawing.Font("Microsoft YaHei UI", 9F)
             };
             contextMenu.Opening += (_, _) =>
@@ -804,72 +843,20 @@ public partial class MainWindow : Window
                 ScheduleMemoryTrim();
             };
 
-            _toggleMenuItem = new Forms.ToolStripMenuItem("显示 / 隐藏", null, (_, _) =>
+            var showWindowMenuItem = new Forms.ToolStripMenuItem(
+                "显示主窗口",
+                null,
+                (_, _) => ShowAndFocus());
+
+            _startupMenuItem = new Forms.ToolStripMenuItem("开机自启动", null, (sender, _) =>
             {
-                if (_isHidden || !IsVisible || !IsActive)
+                if (sender is not Forms.ToolStripMenuItem item)
                 {
-                    ShowFromEdge(activate: true);
-                }
-                else
-                {
-                    HideToEdge();
-                }
-            });
-            _pinMenuItem = new Forms.ToolStripMenuItem("保持展开", null, (_, _) => TogglePin());
-            _autoHideMenuItem = new Forms.ToolStripMenuItem("自动隐藏", null, (_, _) =>
-            {
-                var settings = _stateService.State.Settings;
-                settings.AutoHide = !settings.AutoHide;
-                _stateService.SaveSettings();
-                if (!settings.AutoHide)
-                {
-                    _autoHideTimer.Stop();
-                }
-                else
-                {
-                    ScheduleAutoHide(900);
+                    return;
                 }
 
-                UpdateTrayChecks();
-            });
-            _lowMemoryMenuItem = new Forms.ToolStripMenuItem("低内存后台驻留", null, (_, _) =>
-            {
-                var settings = _stateService.State.Settings;
-                settings.LowMemoryMode = !settings.LowMemoryMode;
-                _stateService.SaveSettings();
-                if (settings.LowMemoryMode)
-                {
-                    ScheduleMemoryTrim();
-                }
-                else
-                {
-                    CancelMemoryTrim();
-                    if (_trayIcon is not null)
-                    {
-                        _trayIcon.Text = AppDisplayName;
-                    }
-                }
-
-                UpdateTrayChecks();
-            });
-
-            var dockMenu = new Forms.ToolStripMenuItem("停靠到");
-            _leftDockMenuItem = new Forms.ToolStripMenuItem("屏幕左侧", null, (_, _) =>
-            {
-                DockTo(DockSide.Left, animate: true);
-                ShowFromEdge(activate: true);
-            });
-            _rightDockMenuItem = new Forms.ToolStripMenuItem("屏幕右侧", null, (_, _) =>
-            {
-                DockTo(DockSide.Right, animate: true);
-                ShowFromEdge(activate: true);
-            });
-            dockMenu.DropDownItems.Add(_leftDockMenuItem);
-            dockMenu.DropDownItems.Add(_rightDockMenuItem);
-
-            _startupMenuItem = new Forms.ToolStripMenuItem("开机自动启动", null, (_, _) =>
-            {
                 var enabled = !StartupService.IsEnabled();
+                item.Checked = enabled;
                 if (StartupService.SetEnabled(enabled))
                 {
                     _stateService.State.Settings.StartWithWindows = enabled;
@@ -878,6 +865,7 @@ public partial class MainWindow : Window
                 }
                 else
                 {
+                    item.Checked = !enabled;
                     _trayIcon?.ShowBalloonTip(
                         2000,
                         AppDisplayName,
@@ -888,14 +876,8 @@ public partial class MainWindow : Window
 
             var exitMenuItem = new Forms.ToolStripMenuItem("退出 LingoDock", null, (_, _) => ExitApplication());
 
-            contextMenu.Items.Add(_toggleMenuItem);
-            contextMenu.Items.Add(_pinMenuItem);
-            contextMenu.Items.Add(new Forms.ToolStripSeparator());
-            contextMenu.Items.Add(_autoHideMenuItem);
-            contextMenu.Items.Add(_lowMemoryMenuItem);
-            contextMenu.Items.Add(dockMenu);
+            contextMenu.Items.Add(showWindowMenuItem);
             contextMenu.Items.Add(_startupMenuItem);
-            contextMenu.Items.Add(new Forms.ToolStripSeparator());
             contextMenu.Items.Add(exitMenuItem);
 
             _trayIcon = new Forms.NotifyIcon
@@ -917,36 +899,6 @@ public partial class MainWindow : Window
 
     private void UpdateTrayChecks()
     {
-        if (_toggleMenuItem is not null)
-        {
-            _toggleMenuItem.Text = _isHidden ? "展开 LingoDock" : "隐藏到侧边";
-        }
-
-        if (_pinMenuItem is not null)
-        {
-            _pinMenuItem.Checked = _isPinnedOpen;
-        }
-
-        if (_autoHideMenuItem is not null)
-        {
-            _autoHideMenuItem.Checked = _stateService.State.Settings.AutoHide;
-        }
-
-        if (_lowMemoryMenuItem is not null)
-        {
-            _lowMemoryMenuItem.Checked = _stateService.State.Settings.LowMemoryMode;
-        }
-
-        if (_leftDockMenuItem is not null)
-        {
-            _leftDockMenuItem.Checked = _dockSide == DockSide.Left;
-        }
-
-        if (_rightDockMenuItem is not null)
-        {
-            _rightDockMenuItem.Checked = _dockSide == DockSide.Right;
-        }
-
         if (_startupMenuItem is not null)
         {
             _startupMenuItem.Checked = StartupService.IsEnabled();

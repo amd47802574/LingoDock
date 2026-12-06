@@ -4,7 +4,7 @@
 
 $ErrorActionPreference = "Stop"
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$version = "1.2.0"
+$version = "1.3.0"
 $deliveryDir = Join-Path $OutputRoot "LingoDock"
 $publishDir = Join-Path $deliveryDir "_publish"
 $portableDir = Join-Path $deliveryDir "LingoDock-便携版"
@@ -49,8 +49,8 @@ LingoDock · 词坞  v$version
 - Ctrl + Alt + D：显示并聚焦搜索框
 - 鼠标移到屏幕边缘窄条：展开
 - 标题栏图钉：保持展开
-- 托盘右键：停靠位置、自动隐藏、开机启动、退出
-- 低内存驻留：侧边隐藏后自动释放工作集，托盘可关闭
+- 托盘右键：显示主窗口、开机自启动、退出 LingoDock
+- 低内存驻留：侧边隐藏后自动释放工作集
 
 英文和中文查词结果首次来自在线词典，之后会缓存在本机。
 "@
